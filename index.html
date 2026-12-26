@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rezepte</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #fff; --ink: #1b2330; --muted: #5b6575; --line: #d8dee7;
+  --blue: #1f4e9e; --red: #c2323a; --tint: #edf2fa;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #141922; --ink: #e8ecf2; --muted: #a0abbb; --line: #333d4c;
+          --blue: #8fb5f5; --red: #e8747a; --tint: #202a3a; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 1.0625rem/1.55 "Avenir Next", Avenir, "Segoe UI", system-ui, sans-serif; }
+/* Streifen wie auf einem Geschirrtuch */
+body::before { content: ""; display: block; height: 22px;
+  background: linear-gradient(var(--blue) 0 9px, transparent 9px 13px, var(--red) 13px 15px, transparent 15px 19px, var(--blue) 19px 21px, transparent 21px); }
+a { color: inherit; }
+:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+.wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px 72px; }
+header { display: flex; flex-wrap: wrap; gap: 16px 32px; align-items: center;
+  justify-content: space-between; padding: 28px 0; }
+.home { font-size: 1.75rem; font-weight: 700; letter-spacing: -.02em; text-decoration: none; }
+input { font: inherit; color: inherit; background: var(--bg); width: min(100%, 320px);
+  padding: 9px 14px; border: 1px solid var(--muted); border-radius: 6px; }
+.cols { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 56px; }
+nav { display: flex; flex-direction: column; gap: 2px; }
+nav a { display: flex; justify-content: space-between; gap: 12px; padding: 7px 12px;
+  border-radius: 6px; text-decoration: none; }
+nav a:hover { background: var(--tint); }
+nav a[aria-current] { background: var(--tint); color: var(--blue); font-weight: 600; }
+nav span { color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+h1 { font-size: clamp(2rem, 5vw, 2.9rem); line-height: 1.1; letter-spacing: -.025em;
+  margin: 0 0 8px; text-wrap: balance; overflow-wrap: anywhere; }
+h2 { font-size: 1.2rem; color: var(--blue); margin: 0 0 10px; }
+.group { margin-bottom: 40px; }
+.group ul { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.group li { border-bottom: 1px solid var(--line); }
+.group li a { display: block; padding: 11px 0; font-size: 1.15rem; text-decoration: none; }
+.group li a:hover { color: var(--blue); text-decoration: underline; text-underline-offset: 4px; }
+.tags { margin: 0 0 36px; color: var(--muted); }
+.recipe { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 5fr); gap: 36px 48px; }
+.recipe > .full { grid-column: 1 / -1; }
+.recipe img { max-width: 100%; height: auto; border-radius: 6px; }
+.recipe ul, .recipe ol { margin: 0; padding-left: 1.3em; }
+.recipe ol li { padding: 0 0 12px 6px; }
+.recipe ol li::marker { color: var(--red); font-weight: 700; }
+.recipe .zutaten ul { list-style: none; padding: 0; border-top: 1px solid var(--line); }
+.zutaten li { display: grid; grid-template-columns: 5.5em minmax(0, 1fr); gap: 14px;
+  padding: 8px 0; border-bottom: 1px solid var(--line); }
+.zutaten .menge { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.zutaten .name { grid-column: 2; }
+.info { color: var(--muted); }
+@media (max-width: 720px) {
+  .cols { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+  nav { flex-direction: row; flex-wrap: wrap; gap: 6px; }
+  nav a { border: 1px solid var(--line); }
+  .recipe { grid-template-columns: minmax(0, 1fr); }
+  input { width: 100%; }
+}
+@media print { header, nav, body::before { display: none; } .cols { display: block; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <a class="home" href="#/">Rezepte</a>
+    <input id="suche" type="search" placeholder="Rezept oder Zutat suchen" aria-label="Rezept oder Zutat suchen">
+  </header>
+  <div class="cols">
+    <nav id="nav" aria-label="Kategorien"></nav>
+    <main id="main"><p class="info">Rezepte werden geladen …</p></main>
+  </div>
+</div>
+
+<script>
+const ORDNER = 'rezepte/';
+const OHNE = 'Ohne Kategorie';
+const $ = id => document.getElementById(id);
+const sortDe = (a, b) => a.localeCompare(b, 'de');
+let rezepte = [];
+
+function el(tag, props = {}, ...kinder) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...kinder);
+  return e;
+}
+const urlVon = datei => ORDNER + datei.split('/').map(encodeURIComponent).join('/');
+const linkRezept = r => '#/rezept/' + encodeURIComponent(r.id);
+const linkKat = k => '#/kategorie/' + encodeURIComponent(k);
+
+async function holen(url) {
+  const r = await fetch(url, { cache: 'no-cache' });
+  if (!r.ok) throw new Error(url + ': ' + r.status);
+  return r.text();
+}
+
+// Auf GitHub Pages liefert liste.json die Dateinamen.
+// Lokal (python3 -m http.server) wird die Ordneransicht des Servers gelesen.
+async function dateiliste() {
+  try { return JSON.parse(await holen('liste.json')); } catch {}
+  const doc = new DOMParser().parseFromString(await holen(ORDNER), 'text/html');
+  return [...doc.querySelectorAll('a')]
+    .map(a => decodeURIComponent(a.getAttribute('href') || ''))
+    .filter(n => n.endsWith('.html') && !n.startsWith('_') && !n.includes('/'));
+}
+
+async function laden(datei) {
+  const url = urlVon(datei);
+  const doc = new DOMParser().parseFromString(await holen(url), 'text/html');
+  const meta = doc.querySelector('meta[name="kategorie" i]')?.content || '';
+  const kategorien = [...new Set(meta.split(',').map(s => s.trim()).filter(Boolean))];
+  const id = datei.replace(/\.html$/, '');
+  const h1 = doc.querySelector('h1');
+  const titel = doc.title.trim() || h1?.textContent.trim() || id;
+  h1?.remove();
+  // Bilder und Links sind relativ zur Rezeptdatei
+  const basis = new URL(url, location.href);
+  for (const [sel, attr] of [['img[src]', 'src'], ['a[href]', 'href']])
+    doc.querySelectorAll(sel).forEach(e => e.setAttribute(attr, new URL(e.getAttribute(attr), basis).href));
+  // Links auf andere Rezepte innerhalb der Website öffnen
+  const wurzel = new URL(ORDNER, location.href).href;
+  doc.querySelectorAll('a[href]').forEach(e => {
+    const ziel = e.getAttribute('href');
+    if (ziel.startsWith(wurzel) && ziel.endsWith('.html'))
+      e.setAttribute('href', '#/rezept/' + encodeURIComponent(decodeURIComponent(ziel.slice(wurzel.length, -5))));
+  });
+  return { id, titel, kategorien: kategorien.length ? kategorien : [OHNE], body: doc.body,
+           text: (titel + ' ' + meta + ' ' + doc.body.textContent).toLowerCase() };
+}
+
+const MENGE = /^((?:ca\.?\s*)?[\d½¼¾⅓⅔][\d.,\/½¼¾⅓⅔–-]*(?:\s*(?:kg|g|mg|l|dl|cl|ml|EL|TL|KL|Msp\.?|Prisen?|Pck\.?|Pack|Päckchen|Stk\.?|Stück|Bund|Zehen?|Dosen?|Tassen?|Scheiben?|Zweige?|Blatt|Blätter|Würfel)(?=\s))?)\s+(.+)$/i;
+
+function rezeptInhalt(r) {
+  const box = el('div', { className: 'recipe' });
+  let teil = el('section', { className: 'full' });
+  for (const n of [...r.body.cloneNode(true).childNodes]) {
+    if (n.nodeName === 'H2') {
+      box.append(teil);
+      const zutaten = /^zutaten/i.test(n.textContent.trim());
+      const zubereitung = /^zubereitung/i.test(n.textContent.trim());
+      teil = el('section', { className: zutaten ? 'zutaten' : zubereitung ? '' : 'full' });
+    }
+    teil.append(n);
+  }
+  box.append(teil);
+  box.querySelectorAll('section').forEach(s => { if (!s.textContent.trim() && !s.querySelector('img')) s.remove(); });
+  box.querySelectorAll('.zutaten li').forEach(li => {
+    const name = el('span', { className: 'name' });
+    const m = li.children.length ? null : li.textContent.trim().replace(/\s+/g, ' ').match(MENGE);
+    if (m) { name.textContent = m[2]; li.replaceChildren(el('span', { className: 'menge' }, m[1]), ' ', name); }
+    else { name.append(...li.childNodes); li.append(name); }
+  });
+  return box;
+}
+
+function gruppe(titel, liste, ebene = 'h2') {
+  return el('section', { className: 'group' }, el(ebene, {}, titel),
+    el('ul', {}, ...liste.map(r => el('li', {}, el('a', { href: linkRezept(r) }, r.titel)))));
+}
+
+function zeigen() {
+  const [, art, roh = ''] = location.hash.match(/^#\/(rezept|kategorie)\/(.+)$/) || [];
+  let wert = roh; try { wert = decodeURIComponent(roh); } catch {}
+  const kategorien = [...new Set(rezepte.flatMap(r => r.kategorien))]
+    .sort((a, b) => (a === OHNE) - (b === OHNE) || sortDe(a, b));
+  const in_ = k => rezepte.filter(r => r.kategorien.includes(k));
+  const suche = $('suche').value.trim().toLowerCase();
+  const rezept = art === 'rezept' && rezepte.find(r => r.id === wert);
+  const main = $('main');
+
+  const navLink = (href, name, zahl, aktiv) => {
+    const a = el('a', { href }, name, el('span', {}, String(zahl)));
+    if (aktiv) a.setAttribute('aria-current', 'page');
+    return a;
+  };
+  $('nav').replaceChildren(
+    navLink('#/', 'Alle', rezepte.length, !suche && !art),
+    ...kategorien.map(k => navLink(linkKat(k), k, in_(k).length,
+      !suche && (art === 'kategorie' ? k === wert : !!rezept && rezept.kategorien.includes(k)))));
+
+  document.title = rezept && !suche ? rezept.titel + ' – Rezepte' : 'Rezepte';
+  if (suche) {
+    const treffer = rezepte.filter(r => suche.split(/\s+/).every(w => r.text.includes(w)));
+    main.replaceChildren(treffer.length ? gruppe('Suchergebnisse', treffer)
+      : el('p', { className: 'info' }, 'Kein Rezept gefunden. Versuche einen anderen Namen oder eine andere Zutat.'));
+  } else if (rezept) {
+    const tags = el('p', { className: 'tags' });
+    rezept.kategorien.forEach((k, i) => tags.append(i ? ', ' : '', el('a', { href: linkKat(k) }, k)));
+    main.replaceChildren(el('h1', {}, rezept.titel), tags, rezeptInhalt(rezept));
+  } else if (art === 'kategorie' && kategorien.includes(wert)) {
+    main.replaceChildren(gruppe(wert, in_(wert), 'h1'));
+  } else if (art) {
+    main.replaceChildren(el('p', { className: 'info' }, 'Diese Seite gibt es nicht (mehr). '), el('a', { href: '#/' }, 'Alle Rezepte anzeigen'));
+  } else {
+    main.replaceChildren(...(kategorien.length ? kategorien.map(k => gruppe(k, in_(k)))
+      : [el('p', { className: 'info' }, 'Noch keine Rezepte im Ordner «rezepte».')]));
+  }
+}
+
+$('suche').addEventListener('input', zeigen);
+// Klick auf einen Link beendet die Suche, auch wenn sich die Adresse nicht ändert
+document.addEventListener('click', e => {
+  if (e.target.closest('a[href^="#/"]') && $('suche').value) { $('suche').value = ''; zeigen(); }
+});
+addEventListener('hashchange', () => { $('suche').value = ''; zeigen(); scrollTo(0, 0); });
+
+(async () => {
+  try {
+    const ergebnisse = await Promise.allSettled((await dateiliste()).map(laden));
+    ergebnisse.filter(e => e.status === 'rejected').forEach(e => console.warn('Rezept nicht geladen:', e.reason));
+    rezepte = ergebnisse.filter(e => e.status === 'fulfilled').map(e => e.value).sort((a, b) => sortDe(a.titel, b.titel));
+    zeigen();
+  } catch (e) {
+    console.error(e);
+    $('main').replaceChildren(el('p', { className: 'info' }, location.protocol === 'file:'
+      ? 'Zum lokalen Testen im Projektordner «python3 -m http.server» starten und http://localhost:8000 öffnen.'
+      : 'Die Rezeptliste konnte nicht geladen werden. Bitte die Seite neu laden.'));
+  }
+})();
+</script>
+</body>
+</html>
